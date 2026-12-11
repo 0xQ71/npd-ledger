@@ -1,16 +1,16 @@
 [project]
 name = "npd-ledger"
-version = "1.0.0"
-description = "Чеки «Мой налог» для самозанятых: заказы Ozon и продажи вручную — консольное приложение"
+version = "1.1.0"
+description = "Чеки «Мой налог» для самозанятых: Ozon, Wildberries, Яндекс Маркет и продажи вручную"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 authors = [{ name = "0xQ71" }]
-keywords = ["npd", "self-employed", "moy-nalog", "ozon", "receipts", "tax", "russia"]
-dependencies = ["aiosqlite>=0.20", "httpx>=0.27", "python-dotenv>=1.0", "tzdata>=2024.1"]
+keywords = ["npd", "self-employed", "moy-nalog", "ozon", "wildberries", "yandex-market", "receipts", "tax", "russia"]
+dependencies = ["aiosqlite>=0.20", "httpx>=0.27", "python-dotenv>=1.0", "tzdata>=2024.1", "openpyxl>=3.1"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "pyflakes"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "pyflakes", "pillow"]
 
 [project.urls]
 Repository = "https://github.com/0xQ71/npd-ledger"

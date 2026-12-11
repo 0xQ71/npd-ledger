@@ -1,0 +1,33 @@
+name: Ошибка
+description: Программа работает не так, как ожидалось
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **Не публикуйте личные данные:** ИНН, `refresh.token`, API-ключи площадок, содержимое `.env`,
+        ссылки на чеки. Из журнала `logs/npd-ledger.log` приводите только нужные строки и замените в них номера.
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+      description: Какой пункт меню, что ввели, что ожидали увидеть.
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Текст ошибки
+      description: Сообщение из консоли или строки журнала (без личных данных).
+      render: text
+  - type: dropdown
+    id: source
+    attributes:
+      label: Где
+      multiple: true
+      options: ["«Мой налог»", "Ozon FBS", "Ozon FBO", "Wildberries", "Яндекс Маркет", "Чек вручную", "Отчёты / Excel", "Другое"]
+  - type: input
+    id: version
+    attributes:
+      label: Версия и способ запуска
+      placeholder: "1.1.0, npd-ledger.exe / Python 3.13 на Windows 11"

@@ -12,6 +12,8 @@ from .db import Database
 from .nalog import NalogClient
 from .ozon import OzonClient
 from .service import Service
+from .wb import WbClient
+from .ym import YmClient
 
 
 def setup_logging() -> None:
@@ -28,15 +30,21 @@ async def main() -> None:
     await db.open()
     async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as http:
         nalog = NalogClient(cfg.nalog_inn, cfg.nalog_password, db, http, cfg.tz)
-        ozon = OzonClient(cfg.ozon_client_id, cfg.ozon_api_key, http) if cfg.ozon_client_id and cfg.ozon_api_key else None
-        service = Service(db, nalog, cfg.tz, ozon=ozon, ozon_start=cfg.ozon_start_date)
+        markets = []
+        if cfg.ozon_client_id and cfg.ozon_api_key:
+            markets.append(OzonClient(cfg.ozon_client_id, cfg.ozon_api_key, http, fbo=cfg.ozon_fbo))
+        if cfg.wb_token:
+            markets.append(WbClient(cfg.wb_token, http))
+        if cfg.ym_api_key and cfg.ym_business_id:
+            markets.append(YmClient(cfg.ym_api_key, cfg.ym_business_id, http))
+        service = Service(db, nalog, cfg.tz, markets=markets, start=cfg.start_date)
         try:
-            await Cli(service).run()
+            await Cli(service, export_dir=ROOT / "exports").run()
         finally:
             await db.close()
 
 
-if __name__ == "__main__":
+def run() -> None:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
     setup_logging()
@@ -44,3 +52,12 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
+    except SystemExit as e:              # ошибка настройки: в .exe окно не должно закрыться молча
+        if getattr(sys, "frozen", False) and e.code not in (None, 0):
+            print(e.code)
+            input("Нажмите Enter, чтобы закрыть окно…")
+        raise
+
+
+if __name__ == "__main__":
+    run()

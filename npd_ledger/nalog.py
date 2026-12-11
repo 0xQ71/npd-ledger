@@ -5,7 +5,9 @@ API неофициальный: это тот же API, которым поль�
 """
 import logging
 import uuid as uuidlib
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import httpx
 
@@ -22,7 +24,9 @@ REASON_REFUND = "Возврат средств"
 
 
 class NalogError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status          # HTTP-код ответа ФНС, если ошибка пришла от сервера
 
 
 class NalogAuthError(NalogError):
@@ -40,6 +44,31 @@ def _error_text(r: httpx.Response) -> str:
 
 def iso(dt: datetime) -> str:
     return dt.isoformat(timespec="seconds")
+
+
+INCOME_INDIVIDUAL = "FROM_INDIVIDUAL"
+INCOME_LEGAL = "FROM_LEGAL_ENTITY"
+
+
+@dataclass(frozen=True)
+class Client:
+    """Покупатель-организация или ИП (ставка 6 %). Для физлиц клиент не указывается."""
+    inn: str
+    name: str
+
+
+def valid_inn(inn: str) -> bool:
+    """ИНН организации (10 цифр) или ИП/физлица (12 цифр) с проверкой контрольных цифр."""
+    if not inn.isdigit() or len(inn) not in (10, 12):
+        return False
+    d = [int(c) for c in inn]
+
+    def check(weights):
+        return sum(w * x for w, x in zip(weights, d)) % 11 % 10
+    if len(inn) == 10:
+        return check([2, 4, 10, 3, 5, 9, 4, 6, 8]) == d[9]
+    return (check([7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) == d[10]
+            and check([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) == d[11])
 
 
 class NalogClient:
@@ -66,7 +95,7 @@ class NalogClient:
 
     async def login(self) -> None:
         if not self.password:
-            raise NalogAuthError("Нет входа в «Мой налог»: перенесите сессию из браузера (пункт 8 меню) "
+            raise NalogAuthError("Нет входа в «Мой налог»: перенесите сессию из браузера (меню 9 → 5) "
                                  "или укажите NALOG_PASSWORD в .env")
         log.info("Мой налог: вход по ИНН и паролю")
         r = await self.http.post(BASE + "auth/lkfl", json={
@@ -90,6 +119,10 @@ class NalogClient:
         data.setdefault("refreshToken", refresh_token)
         await self._save_tokens(data)
         log.info("Мой налог: вход перенесён из браузера")
+
+    async def has_session(self) -> bool:
+        """Есть ли чем войти без участия человека: сохранённый токен или пароль."""
+        return bool(self.password or await self.db.kv_get("nalog_refresh") or await self.db.kv_get("nalog_token"))
 
     async def _refresh(self) -> None:
         rt = await self.db.kv_get("nalog_refresh")
@@ -137,19 +170,23 @@ class NalogClient:
                 continue
             break
         if r.status_code >= 400:
-            raise NalogError(_error_text(r))
+            raise NalogError(_error_text(r), r.status_code)
         return r.json() if r.content else {}
 
     # --- чеки -------------------------------------------------------------
-    async def create_income(self, services: list[tuple[str, int]], operation_time: datetime) -> str:
-        """Чек «доход от физлица» (4 %). services: [(наименование, сумма в копейках)]. → approvedReceiptUuid."""
+    async def create_income(self, services: list[tuple[str, int]], operation_time: datetime,
+                            client: Client | None = None) -> str:
+        """Чек: доход от физлица (4 %) или, если указан client, от организации/ИП (6 %).
+        services: [(наименование, сумма в копейках)]. → approvedReceiptUuid."""
         if not services:
             raise ValueError("пустой чек")
         total = sum(a for _, a in services)
         body = {
             "paymentType": "WIRE",
             "ignoreMaxTotalIncomeRestriction": False,
-            "client": {"contactPhone": None, "displayName": None, "incomeType": "FROM_INDIVIDUAL", "inn": None},
+            "client": ({"contactPhone": None, "displayName": client.name, "incomeType": INCOME_LEGAL,
+                        "inn": client.inn} if client else
+                       {"contactPhone": None, "displayName": None, "incomeType": INCOME_INDIVIDUAL, "inn": None}),
             "requestTime": iso(datetime.now(self.tz)),
             "operationTime": iso(operation_time.astimezone(self.tz)),
             "services": [{"name": n[:256], "amount": float(kop_to_decimal(a)), "quantity": 1} for n, a in services],
@@ -167,6 +204,23 @@ class NalogClient:
         await self._call("POST", "cancel", {"operationTime": now, "requestTime": now, "comment": reason,
                                             "receiptUuid": receipt_uuid, "partnerCode": None})
         log.info("Чек аннулирован: %s (%s)", receipt_uuid, reason)
+
+    async def list_incomes(self, since: datetime, until: datetime) -> list[dict]:
+        """Все чеки в «Мой налог» с датой дохода в [since, until), включая аннулированные."""
+        out, offset = [], 0
+        while True:
+            q = (f"incomes?from={quote(iso(since.astimezone(self.tz)))}&to={quote(iso(until.astimezone(self.tz)))}"
+                 f"&offset={offset}&limit=50&sortBy=operation_time:asc")
+            data = await self._call("GET", q)
+            items = data.get("content") or []
+            out += items
+            if not data.get("hasMore") or not items:
+                return out
+            offset += len(items)
+
+    async def taxes(self) -> dict:
+        """Начисленный налог: totalForPayment (к уплате), debt, overpayment, penalty и т. д."""
+        return await self._call("GET", "taxes")
 
     def receipt_url(self, receipt_uuid: str) -> str:
         return f"{BASE}receipt/{self.inn}/{receipt_uuid}/print"
